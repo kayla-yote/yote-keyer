@@ -11,6 +11,7 @@ except ImportError:
    Enum = object
 
 PIN_LED = Pin('LED', Pin.OUT)
+PIN_WPM_10X = Pin(Pin.board.GP14, Pin.IN, pull=Pin.PULL_DOWN)
 PIN_KEY_OUT = Pin(Pin.board.GP15, Pin.OUT) # 20
 PIN_DIT_IN = Pin(Pin.board.GP16, Pin.IN, pull=Pin.PULL_UP) # 21, tip/left/orangered
 PIN_DAH_IN = Pin(Pin.board.GP17, Pin.IN, pull=Pin.PULL_UP) # 22, ring/right/white
@@ -31,6 +32,31 @@ Sym.DAH = Sym('-')
 
 # -
 
+class Mode(str):
+#   OR: 'Mode'
+#   XOR: 'Mode'
+   IAMBIC_A: 'Mode'
+   IAMBIC_B: 'Mode'
+   ULTIMATIC: 'Mode'
+
+#Mode.OR = Mode('OR')
+#Mode.XOR = Mode('XOR')
+Mode.IAMBIC_A = Mode('IAMBIC_A')
+Mode.IAMBIC_B = Mode('IAMBIC_B')
+Mode.ULTIMATIC = Mode('ULTIMATIC')
+
+# -
+
+MODE_BY_PIN: dict[Pin|None,Mode] = {
+   Pin(Pin.board.GP1, Pin.IN, pull=Pin.PULL_DOWN): Mode.IAMBIC_A ,
+   Pin(Pin.board.GP2, Pin.IN, pull=Pin.PULL_DOWN): Mode.IAMBIC_B ,
+#   Pin(Pin.board.GP4, Pin.IN, pull=Pin.PULL_DOWN): Mode.OR       ,
+#   Pin(Pin.board.GP5, Pin.IN, pull=Pin.PULL_DOWN): Mode.XOR      ,
+   None                                          : Mode.ULTIMATIC,
+}
+
+# -
+
 def lerp(min, max, ratio):
    return min + ratio * (max - min)
 
@@ -39,18 +65,36 @@ WPM_PARIS_POT_MAX = 20
 
 FORCE_ADC_12BIT = False
 
+def poll_wpm_paris() -> float:
+   wpm_raw = ADC_WPM.read_u16()
+   if FORCE_ADC_12BIT:
+      wpm_12bit = wpm_raw & ~0b1111 # It's a 12bit ADC, so act like it!
+      wpm_16bit = wpm_12bit | (wpm_12bit >> 12)
+   else:
+      wpm_16bit = wpm_raw
+   wpm_ratio = wpm_16bit / 0xffff
+   wpm = lerp(WPM_PARIS_POT_MIN, WPM_PARIS_POT_MAX, wpm_ratio)
+   wpm_scale = PIN_WPM_10X() * 10
+   wpm *= wpm_scale
+   return wpm
+
+# -
+
+def poll_mode() -> Mode:
+   for pin,mode in MODE_BY_PIN.items():
+      if pin and pin():
+         return mode
+   return MODE_BY_PIN[None]
+
+# -
+
 class Config():
    wpm_paris: float
+   mode: Mode
 
    def __init__(self):
-      wpm_raw = ADC_WPM.read_u16()
-      if FORCE_ADC_12BIT:
-         wpm_12bit = wpm_raw & ~0b1111 # It's a 12bit ADC, so act like it!
-         wpm_16bit = wpm_12bit | (wpm_12bit >> 12)
-      else:
-         wpm_16bit = wpm_raw
-      wpm_ratio = wpm_16bit / 0xffff
-      self.wpm_paris = lerp(WPM_PARIS_POT_MIN, WPM_PARIS_POT_MAX, wpm_ratio)
+      self.wpm_paris = poll_wpm_paris()
+      self.mode = poll_mode()
 
 # -
 
@@ -189,8 +233,19 @@ def on_falling(pin: Pin) -> None:
    # Falling
 
    log(f'on_falling(key="{key}")')
-   if key not in G.sym_queue:
-      G.sym_queue.append(key)
+
+   if G.config.mode == Mode.IAMBIC_A:
+      if key not in G.sym_queue:
+         G.sym_queue.append(key)
+      pass
+   elif G.config.mode == Mode.IAMBIC_B:
+      pass
+   elif G.config.mode == Mode.ULTIMATIC:
+      pass
+   else:
+      assert False
+
+
 
    if not G.output_clock:
       wpm_paris = G.config.wpm_paris
